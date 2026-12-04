@@ -1,4 +1,7 @@
-# Whisper
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/hero-dark.svg">
+  <img alt="Whisper: Hold fn to dictate on macOS. On-device or cloud speech recognition, AI cleanup, auto-paste." src=".github/readme/hero-light.svg">
+</picture>
 
 Voice dictation for macOS. Hold **fn**, speak, let go, and what you said is typed where your cursor is, as properly written text: filler words gone, your corrections applied, and punctuation, numbers, emails and lists written the way you'd type them. Everything you said is kept.
 
