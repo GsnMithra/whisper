@@ -570,9 +570,15 @@ private struct Waveform: View {
 }
 
 // MARK: - Snapshots for checking the look without a screen (Whisper --render-overlay <folder>)
+// WHISPER_SNAPSHOT_SCALE sets the pixel scale (default 2); WHISPER_SNAPSHOT_CLEAR=1 drops the backdrop;
+// WHISPER_SNAPSHOT_DARK=1 draws the pill as it looks in dark mode.
 
 enum OverlaySnapshots {
     @MainActor static func render(to folder: String) {
+        let env = ProcessInfo.processInfo.environment
+        let scale = CGFloat(Double(env["WHISPER_SNAPSHOT_SCALE"] ?? "") ?? 2)
+        let backdrop = env["WHISPER_SNAPSHOT_CLEAR"] != nil ? Color.clear : Hairline.stone
+        let appearance = NSAppearance(named: env["WHISPER_SNAPSHOT_DARK"] != nil ? .darkAqua : .aqua)!
         let model = OverlayModel()
         model.levels = (0..<OverlayModel.barCount).map { CGFloat(0.15 + 0.7 * abs(sin(Double($0) * 0.55))) }
         let phases: [(String, OverlayModel.Phase, Bool)] = [
@@ -587,8 +593,11 @@ enum OverlaySnapshots {
             for (name, phase, hovered) in phases {
                 model.phase = phase
                 model.hovered = hovered
-                let view = PillBody(model: model).padding(24).background(Hairline.stone)
-                save(view, to: folder, name: (vertical ? "upright-" : "flat-") + name)
+                let view = PillBody(model: model).padding(24).background(backdrop)
+                    .environment(\.colorScheme, appearance.name == .darkAqua ? .dark : .light)
+                appearance.performAsCurrentDrawingAppearance {
+                    save(view, to: folder, name: (vertical ? "upright-" : "flat-") + name, scale: scale)
+                }
             }
         }
         saveLogos(to: folder)
@@ -598,9 +607,9 @@ enum OverlaySnapshots {
         }
     }
 
-    @MainActor private static func save<V: View>(_ view: V, to folder: String, name: String) {
+    @MainActor private static func save<V: View>(_ view: V, to folder: String, name: String, scale: CGFloat) {
         let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
+        renderer.scale = scale
         guard let tiff = renderer.nsImage?.tiffRepresentation, let bitmap = NSBitmapImageRep(data: tiff),
               let png = bitmap.representation(using: .png, properties: [:]) else { return }
         try? png.write(to: URL(fileURLWithPath: folder).appendingPathComponent("\(name).png"))

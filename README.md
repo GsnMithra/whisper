@@ -2,6 +2,11 @@
 
 Voice dictation for macOS. Hold **fn**, speak, let go, and what you said is typed where your cursor is, as properly written text: filler words gone, your corrections applied, and punctuation, numbers, emails and lists written the way you'd type them. Everything you said is kept.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
+  <img alt="Whisper's dashboard: words dictated, words per minute, days in a row, time saved and today's dictations" src="docs/images/home-light.png">
+</picture>
+
 ## How it works
 
 1. **fn down**: a small pill with a live waveform appears, and speech recognition starts listening immediately.
@@ -32,6 +37,11 @@ The pill rests on the right side of the screen, halfway up, as a small bar. On t
 
 It uses pictures instead of words, and every change animates:
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/pill-dark.png">
+  <img alt="The pill resting, on hover, while holding fn, hands-free, writing, and when no speech was heard" src="docs/images/pill-light.png">
+</picture>
+
 - **Hover**: the bar grows into a mic button. Click it to dictate hands-free.
 - **Holding fn**: a live waveform.
 - **Hands-free**: a blinking dot, the waveform and a round stop button.
@@ -44,6 +54,17 @@ The look follows the Hairline design system (paper and ink, Inter Tight, no shad
 ## Dashboard
 
 Open it from the menu-bar icon (**Open Whisper…**). It is set in the Hairline design system (`Hairline.swift`): warm paper and near-black ink in light mode, the reverse in dark mode, no accent color and no shadows. Structure comes from 1px rules rather than boxes; page titles and numbers are set very large in Inter Tight Black; labels, buttons and the numbered sidebar index are small uppercase. A header band under the title bar carries the logo, the current page and whether Whisper is ready. Hairline is square; Whisper softens its buttons, switches and the chosen style slightly.
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/insights-dark.png">
+  <img alt="Insights: speaking speed, fixes made and where you dictate" src="docs/images/insights-light.png" width="49%">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/style-dark.png">
+  <img alt="Style: Formal, Casual or Very casual for each kind of app" src="docs/images/style-light.png" width="49%">
+</picture>
+</p>
 
 - **Home**: words dictated, words per minute, day streak, time saved, and today's dictations with copy buttons.
 - **Insights**: speaking speed, fixes made, where you dictate (by app category), and a 20-week activity grid.
@@ -78,10 +99,16 @@ $W --clean "so um write a reply saying I'll be late"  # cleanup step only
 $W --demo                                             # shows every overlay state
 ```
 
-Screenshots of every dashboard page, light and dark, plus the menu-bar logo (sample history goes into the scratch folder, never your own):
+Screenshots of every dashboard page, light and dark, plus the menu-bar logo (sample history goes into the scratch folder, never your own). For pictures you'll share, add `WHISPER_SNAPSHOT_READY=1` (shows permissions as granted) and `WHISPER_SNAPSHOT_NAME=` (Home greets no one instead of your Mac account's name):
 
 ```bash
 WHISPER_DATA_DIR=/tmp/whisper-shots-data WHISPER_NO_KEYCHAIN=1 build/Whisper.app/Contents/MacOS/Whisper --render-dashboard /tmp/whisper-shots
+```
+
+Every pill state, upright and flat. `WHISPER_SNAPSHOT_SCALE` sets the pixel scale (default 2), `WHISPER_SNAPSHOT_CLEAR=1` drops the gray backdrop and `WHISPER_SNAPSHOT_DARK=1` draws the dark-mode pill:
+
+```bash
+WHISPER_SNAPSHOT_SCALE=4 WHISPER_SNAPSHOT_CLEAR=1 build/Whisper.app/Contents/MacOS/Whisper --render-overlay /tmp/whisper-pill
 ```
 
 ## Rebuilding and permissions

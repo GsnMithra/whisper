@@ -426,7 +426,8 @@ private struct HomePage: View {
     private var greeting: [String] {
         let hour = Calendar.current.component(.hour, from: Date())
         let part = hour < 5 ? "Good evening" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening"
-        let first = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
+        let full = DashboardSnapshots.name ?? NSFullUserName()
+        let first = full.split(separator: " ").first.map(String.init) ?? ""
         return first.isEmpty ? ["\(part)."] : ["\(part),", "\(first)."]
     }
 
@@ -1006,9 +1007,14 @@ private struct StyleOption: View {
 // WHISPER_DATA_DIR points at a scratch folder, so your own history is never touched.
 
 enum DashboardSnapshots {
+    /// The name Home greets; screenshots set it with WHISPER_SNAPSHOT_NAME (empty: no name) so yours stays private.
+    nonisolated(unsafe) static var name: String?
+
     @MainActor static func render(to folder: String) {
         _ = NSApplication.shared
         let env = ProcessInfo.processInfo.environment
+        name = env["WHISPER_SNAPSHOT_NAME"]
+        Permissions.showAsGranted = env["WHISPER_SNAPSHOT_READY"] != nil
         if env["WHISPER_DATA_DIR"] != nil, HistoryStore.shared.entries.isEmpty { addSampleData() }
         let height = Double(env["WHISPER_SNAPSHOT_HEIGHT"] ?? "") ?? 720
         let only = env["WHISPER_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init)

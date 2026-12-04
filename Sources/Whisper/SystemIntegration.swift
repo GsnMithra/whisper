@@ -140,14 +140,19 @@ enum Paster {
 enum Permissions {
     enum Pane { case accessibility, microphone, keyboard }
 
-    static var accessibility: Bool { AXIsProcessTrusted() }
+    /// Screenshots only (`--render-dashboard` with WHISPER_SNAPSHOT_READY=1): show everything as allowed.
+    static var showAsGranted = false
+
+    static var accessibility: Bool { showAsGranted || AXIsProcessTrusted() }
 
     static func promptAccessibility() {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
     }
 
-    static var microphone: AVAuthorizationStatus { AVCaptureDevice.authorizationStatus(for: .audio) }
+    static var microphone: AVAuthorizationStatus {
+        showAsGranted ? .authorized : AVCaptureDevice.authorizationStatus(for: .audio)
+    }
 
     static func requestMicrophone(_ completion: @escaping (Bool) -> Void) {
         AVCaptureDevice.requestAccess(for: .audio) { granted in
@@ -157,6 +162,7 @@ enum Permissions {
 
     /// Keyboard ▸ "Press 🌐 key to": 0 = Do Nothing, 1 = Change Input Source, 2 = Emoji & Symbols, 3 = Dictation.
     static var fnKeyUsage: Int? {
+        if showAsGranted { return 0 }
         let domain = "com.apple.HIToolbox" as CFString
         CFPreferencesAppSynchronize(domain)
         return CFPreferencesCopyAppValue("AppleFnUsageType" as CFString, domain) as? Int
