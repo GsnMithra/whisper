@@ -211,7 +211,7 @@ final class DictationController {
         guard seconds >= 0.3, AudioAnalysis.containsSpeech(samples) else {
             live?.cancel()
             cleaner?.cancel()
-            await MainActor.run { self.fail(id: id, message: "No speech detected") }
+            await MainActor.run { self.fail(id: id, .noSpeech) }
             return
         }
         do {
@@ -223,7 +223,7 @@ final class DictationController {
         } catch {
             Log.error("Dictation failed: \(error.localizedDescription)")
             let message = Self.friendly(error)
-            await MainActor.run { self.fail(id: id, message: message) }
+            await MainActor.run { self.fail(id: id, .word(message)) }
         }
     }
 
@@ -253,13 +253,13 @@ final class DictationController {
         }
     }
 
-    private func fail(id: Int, message: String) {
+    private func fail(id: Int, _ signal: PillSignal) {
         guard session == id, state == .processing else { return }
         processingTask = nil
         streamer = nil
         cleaner = nil
         state = .idle
-        overlay.flash(.error(.word(message)))
+        overlay.flash(.error(signal))
     }
 
     private func preflight() -> Bool {
