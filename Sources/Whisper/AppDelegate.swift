@@ -6,6 +6,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private var statusItem: NSStatusItem!
     private var overlay: OverlayController!
     private var controller: DictationController!
+    private var cursor: CursorController!
     private let hotkeys = HotkeyMonitor()
     private var dashboardWindow: NSWindow?
     private var tapRetryTimer: Timer?
@@ -33,12 +34,69 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         overlay.model.onStop = { [weak self] in self?.controller.stopFromPill() }
         setUpStatusItem()
 
+        // Cursor: fn + Control. Plain fn stays dictation.
+        cursor = MainActor.assumeIsolated { CursorController() }
+        MainActor.assumeIsolated {
+            cursor.onNeedsSettings = { [weak self] in self?.openDashboard(.cursor) }
+            cursor.onPhaseChange = { [weak self] phase in
+                guard let self, self.controller.state == .idle else { return }
+                self.updateStatusIcon(.idle, cursor: phase)
+            }
+        }
+
         hotkeys.onFnDown = { [weak self] in self?.controller.fnDown() }
         hotkeys.onFnUp = { [weak self] in self?.controller.fnUp() }
-        hotkeys.onSpaceWhileFnHeld = { [weak self] in self?.controller.spaceWhileFnHeld() ?? false }
-        hotkeys.onOtherKeyWhileFnHeld = { [weak self] in self?.controller.otherKeyWhileFnHeld() }
-        hotkeys.onEscape = { [weak self] in self?.controller.escapePressed() ?? false }
+        hotkeys.comboEnabled = { AppSettings.shared.cursorEnabled }
+        hotkeys.onComboDown = { [weak self] in
+            guard let self else { return }
+            self.controller.abandonForCursor()
+            MainActor.assumeIsolated { self.cursor.keyDown() }
+        }
+        hotkeys.onComboUp = { [weak self] in
+            guard let self else { return }
+            MainActor.assumeIsolated { self.cursor.keyUp() }
+        }
+        hotkeys.onSpaceWhileFnHeld = { [weak self] in
+            guard let self else { return false }
+            if MainActor.assumeIsolated({ self.cursor.isListening }) { return false }
+            return self.controller.spaceWhileFnHeld()
+        }
+        hotkeys.onOtherKeyWhileFnHeld = { [weak self] in
+            guard let self else { return }
+            if MainActor.assumeIsolated({ self.cursor.isListening }) {
+                MainActor.assumeIsolated { self.cursor.otherKeyWhileHeld() }
+            } else {
+                self.controller.otherKeyWhileFnHeld()
+            }
+        }
+        hotkeys.onEscape = { [weak self] in
+            guard let self else { return false }
+            if MainActor.assumeIsolated({ self.cursor.escape() }) { return true }
+            return self.controller.escapePressed()
+        }
         startHotkeys()
+        NotificationCenter.default.addObserver(forName: .cursorAsk, object: nil, queue: .main) { [weak self] note in
+            guard let self, let text = note.object as? String else { return }
+            MainActor.assumeIsolated { self.cursor.ask(text) }
+        }
+        NotificationCenter.default.addObserver(forName: .cursorDemo, object: nil, queue: .main) { [weak self] _ in
+            guard let self else { return }
+            MainActor.assumeIsolated { self.cursor.demo() }
+        }
+        NotificationCenter.default.addObserver(forName: .cursorShowDrawing, object: nil, queue: .main) { [weak self] note in
+            guard let self, let record = note.object as? URL else { return }
+            MainActor.assumeIsolated { self.cursor.showSaved(record) }
+        }
+        // `Whisper --cursor-demo [steps.json]` from a terminal: plays drawings only (never clicks, types or calls a model).
+        DistributedNotificationCenter.default().addObserver(forName: .cursorDemoDistributed, object: nil, queue: .main) { [weak self] note in
+            guard let self else { return }
+            let steps = (note.object as? String).flatMap { path -> [[String: Any]]? in
+                guard let data = FileManager.default.contents(atPath: path), data.count < 2_000_000 else { return nil }
+                let json = try? JSONSerialization.jsonObject(with: data)
+                return json as? [[String: Any]] ?? (json as? [String: Any]).map(CursorDrawSpec.steps(from:))
+            }
+            MainActor.assumeIsolated { self.cursor.demo(steps: steps) }
+        }
 
         Log.info("Whisper started")
         let settings = AppSettings.shared
@@ -87,11 +145,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         updateStatusIcon(.idle)
     }
 
-    /// The menu-bar item is Whisper's logo; it changes while listening and writing.
-    private func updateStatusIcon(_ state: DictationController.State) {
+    /// The menu-bar item is Whisper's logo; it changes while listening and writing (and while Cursor works).
+    private func updateStatusIcon(_ state: DictationController.State, cursor phase: CursorController.Phase = .idle) {
         let mode: MenuBarLogo.Mode
         switch state {
-        case .idle: mode = hotkeys.isRunning ? .idle : .needsSetup
+        case .idle:
+            switch phase {
+            case .idle: mode = hotkeys.isRunning ? .idle : .needsSetup
+            case .listening: mode = .recording
+            case .thinking, .working: mode = .processing
+            }
         case .recording: mode = .recording
         case .processing: mode = .processing
         }
@@ -106,6 +169,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         let status = hotkeys.isRunning ? "Hold fn to dictate" : "Needs Accessibility permission"
         menu.addItem(disabledItem(status))
         menu.addItem(disabledItem("Hands-free: double-tap fn, or fn + Space"))
+        if AppSettings.shared.cursorEnabled {
+            menu.addItem(disabledItem("Ask Cursor: hold fn + Control"))
+        }
         menu.addItem(.separator())
 
         let recent = NSMenuItem(title: "Recent", action: nil, keyEquivalent: "")
@@ -150,6 +216,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         menu.addItem(pasteLast)
         menu.addItem(.separator())
 
+        let cursorItem = NSMenuItem(title: "Cursor…", action: #selector(openCursor), keyEquivalent: "")
+        cursorItem.target = self
+        menu.addItem(cursorItem)
         let dashboard = NSMenuItem(title: "Open Whisper…", action: #selector(openHome), keyEquivalent: "o")
         dashboard.target = self
         menu.addItem(dashboard)
@@ -199,6 +268,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     @objc func openHome() { openDashboard(.home) }
+    @objc func openCursor() { openDashboard(.cursor) }
     @objc func openSettings() { openDashboard(.models) }
 
     func openDashboard(_ page: DashboardPage) {

@@ -70,6 +70,59 @@ enum WritingStyle: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+/// Which model drives Cursor, the on-screen agent.
+enum CursorProvider: String, CaseIterable, Identifiable {
+    case auto, anthropic, openai
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .auto: return "Automatic"
+        case .anthropic: return "Claude"
+        case .openai: return "OpenAI"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .auto: return "Claude if you've added an Anthropic key, otherwise OpenAI"
+        case .anthropic: return "Best at seeing and using the screen. Uses Claude's built-in computer tools"
+        case .openai: return "Uses your OpenAI key"
+        }
+    }
+}
+
+/// How hard Cursor thinks before it answers: quicker replies or more careful ones.
+enum CursorEffort: String, CaseIterable, Identifiable {
+    case low, medium, high
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .low: return "Quick"
+        case .medium: return "Balanced"
+        case .high: return "Thorough"
+        }
+    }
+    var detail: String {
+        switch self {
+        case .low: return "Answers and moves fastest. Best for pointing and everyday tasks"
+        case .medium: return "A little slower, more careful with long tasks"
+        case .high: return "Slowest. For tricky, many-step work"
+        }
+    }
+}
+
+/// Where Cursor's spoken replies come from.
+enum CursorVoiceEngine: String, CaseIterable, Identifiable {
+    case onDevice, openai
+
+    var id: String { rawValue }
+    var title: String { self == .onDevice ? "On this Mac" : "OpenAI" }
+    var detail: String {
+        self == .onDevice ? "Free and instant. Premium voices sound best" : "More natural, a fraction of a cent per reply"
+    }
+}
+
 struct Snippet: Codable, Identifiable, Hashable {
     var id = UUID()
     var trigger: String
@@ -110,6 +163,26 @@ final class AppSettings: ObservableObject {
     @Published var styles: [String: WritingStyle] { didSet { save(styles, forKey: "styles") } }
     @Published var snippets: [Snippet] { didSet { save(snippets, forKey: "snippets") } }
 
+    // Cursor, the on-screen agent (hold fn + control).
+    /// Off: Whisper is dictation only, and fn + control dictates like fn.
+    @Published var cursorEnabled: Bool { didSet { defaults.set(cursorEnabled, forKey: "wispEnabled") } }
+    @Published var cursorProvider: CursorProvider { didSet { defaults.set(cursorProvider.rawValue, forKey: "wispProvider") } }
+    @Published var cursorAnthropicModel: String { didSet { defaults.set(cursorAnthropicModel, forKey: "wispAnthropicModel") } }
+    @Published var cursorOpenAIModel: String { didSet { defaults.set(cursorOpenAIModel, forKey: "wispOpenAIModel") } }
+    @Published var cursorEffort: CursorEffort { didSet { defaults.set(cursorEffort.rawValue, forKey: "wispEffort") } }
+    /// Claude Opus fast mode for Cursor: faster replies at twice the price.
+    @Published var cursorFastMode: Bool { didSet { defaults.set(cursorFastMode, forKey: "wispFastMode") } }
+    /// Off: Cursor only points, highlights and draws; the user does the clicking.
+    @Published var cursorCanAct: Bool { didSet { defaults.set(cursorCanAct, forKey: "wispCanAct") } }
+    @Published var cursorSpeaks: Bool { didSet { defaults.set(cursorSpeaks, forKey: "wispSpeaks") } }
+    /// A tap of fn + Control opens a box to type to Cursor in (holding it still talks).
+    @Published var cursorChatBox: Bool { didSet { defaults.set(cursorChatBox, forKey: "cursorChatBox") } }
+    @Published var cursorVoiceEngine: CursorVoiceEngine { didSet { defaults.set(cursorVoiceEngine.rawValue, forKey: "wispVoiceEngine") } }
+    /// An on-device voice identifier; empty picks the best installed voice.
+    @Published var cursorVoice: String { didSet { defaults.set(cursorVoice, forKey: "wispVoice") } }
+    @Published var cursorOpenAIVoice: String { didSet { defaults.set(cursorOpenAIVoice, forKey: "wispOpenAIVoice") } }
+    @Published var cursorOpenAIVoiceModel: String { didSet { defaults.set(cursorOpenAIVoiceModel, forKey: "wispOpenAIVoiceModel") } }
+
     private init() {
         let d = UserDefaults.standard
         Self.importLegacyDefaults(into: d)
@@ -144,6 +217,31 @@ final class AppSettings: ObservableObject {
         anthropicFastMode = bool("anthropicFastMode", false)
         styles = load("styles", [:])
         snippets = load("snippets", [])
+        cursorEnabled = bool("wispEnabled", true)
+        cursorProvider = CursorProvider(rawValue: d.string(forKey: "wispProvider") ?? "") ?? .auto
+        cursorAnthropicModel = d.string(forKey: "wispAnthropicModel") ?? "claude-opus-5-5"
+        cursorOpenAIModel = d.string(forKey: "wispOpenAIModel") ?? "gpt-6.2-sol"
+        cursorEffort = CursorEffort(rawValue: d.string(forKey: "wispEffort") ?? "") ?? .low
+        cursorFastMode = bool("wispFastMode", false)
+        cursorCanAct = bool("wispCanAct", true)
+        cursorSpeaks = bool("wispSpeaks", true)
+        cursorChatBox = bool("cursorChatBox", true)
+        cursorVoiceEngine = CursorVoiceEngine(rawValue: d.string(forKey: "wispVoiceEngine") ?? "") ?? .onDevice
+        cursorVoice = d.string(forKey: "wispVoice") ?? ""
+        cursorOpenAIVoice = d.string(forKey: "wispOpenAIVoice") ?? "marin"
+        cursorOpenAIVoiceModel = d.string(forKey: "wispOpenAIVoiceModel") ?? "gpt-4o-mini-tts"
+    }
+
+    /// The provider Cursor actually uses: Automatic prefers Claude, whose computer tools are built for this.
+    var effectiveCursorProvider: CursorProvider? {
+        switch cursorProvider {
+        case .auto:
+            if !anthropicKey.isEmpty { return .anthropic }
+            if !openAIKey.isEmpty { return .openai }
+            return nil
+        case .anthropic: return anthropicKey.isEmpty ? nil : .anthropic
+        case .openai: return openAIKey.isEmpty ? nil : .openai
+        }
     }
 
     private func save<T: Encodable>(_ value: T, forKey key: String) {

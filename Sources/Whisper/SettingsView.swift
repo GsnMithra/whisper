@@ -91,11 +91,11 @@ struct GeneralSettings: View {
 
             HairlineSection(index: 5, title: "Microphone") {
                 SettingRow(label: "Input") {
-                    HairlineMenu(options: [("", "System default")] + devices.map { ($0.uid, $0.name) },
+                    HairlineMenu(options: [("", "Automatic")] + devices.map { ($0.uid, $0.name) },
                                  selection: $s.inputDeviceUID)
                         .frame(maxWidth: 360)
                 }
-                SectionNote("With AirPods, choose the Mac's built-in microphone: the AirPods mic lowers both audio quality and accuracy.")
+                SectionNote("Automatic uses the Mac's own microphone while Bluetooth headphones are connected, so they keep playing in full quality. A Bluetooth mic switches them to call quality while you talk.")
             }
         }
         .onAppear { devices = AudioDevices.inputDevices() }
@@ -265,9 +265,9 @@ struct ModelSettings: View {
                         HairlineRule(color: Hairline.stone)
                     }
                 }
-                SwitchRow(title: "Instant mode", detail: "Skip cleanup for short phrases that are already clean.",
+                SwitchRow(title: "Instant mode", detail: "Skip cleanup for sentences of up to 20 words that look clean. Phrases of three words or fewer always skip it.",
                           isOn: $s.instantMode)
-                SectionNote("A language model turns what you said into written text: it removes filler words, applies your corrections (\"Friday, no, Thursday\"), and writes punctuation, numbers, emails and lists properly, while keeping everything you said. It works sentence by sentence while you're still talking, so long dictations finish almost instantly. Automatic uses OpenAI's small model if you have a key (about $0.0001 per dictation), then Groq's free tier, then Claude, then Apple Intelligence.")
+                SectionNote("A language model turns what you said into written text: it removes filler words, applies your corrections (\"Friday, no, Thursday\"), and writes punctuation, numbers, emails and lists properly, while keeping everything you said. It starts while you're still talking, whenever you pause, so the text is usually ready the moment you let go of fn. Short phrases like \"Okay.\" skip it: speech recognition already writes them properly. Automatic uses OpenAI's small model if you have a key (about $0.0001 per dictation), then Groq's free tier, then Claude, then Apple Intelligence.")
             }
 
             HairlineSection(index: 3, title: "OpenAI") {
@@ -280,7 +280,7 @@ struct ModelSettings: View {
                     SuggestField(text: $s.openAICleanupModel, suggestions: ["gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-sol"])
                 }
                 TestRow(title: "Test OpenAI", busy: testingOpenAI, result: openAIResult, action: testOpenAI)
-                SectionNote("gpt-6-luna is the fastest and lowest cost. gpt-6.1-terra is a little more careful with long, messy dictation.")
+                SectionNote("gpt-6-luna is the fastest and lowest cost. gpt-6.1-terra is a little more careful with long, messy dictation. Pieces of 25 words or fewer always use gpt-6-luna, for speed.")
             }
 
             HairlineSection(index: 4, title: "Groq · free tier") {

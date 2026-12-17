@@ -55,10 +55,12 @@ enum Keychain {
     private static let service = "local.whisper.dictation"
     /// Where the app kept keys when it was called Utter. Read once to carry the keys over.
     static let legacyService = "local.utter.dictation"
+    /// Previews and test runs that need no keys set this, so macOS never asks for the Keychain password.
+    nonisolated(unsafe) static var disabled = false
 
     static func get(_ account: String, service: String = Keychain.service) -> String? {
         // Test runs of a fresh build can skip the Keychain, which would otherwise ask for permission.
-        if ProcessInfo.processInfo.environment["WHISPER_NO_KEYCHAIN"] != nil { return nil }
+        if disabled || ProcessInfo.processInfo.environment["WHISPER_NO_KEYCHAIN"] != nil { return nil }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

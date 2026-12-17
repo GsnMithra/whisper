@@ -16,14 +16,19 @@ if [ -d "/Applications/Utter.app" ] || [ -d "$HOME/Applications/Utter.app" ]; th
   tccutil reset Accessibility local.utter.dictation >/dev/null 2>&1 || true
   tccutil reset Microphone local.utter.dictation >/dev/null 2>&1 || true
 fi
+# macOS keeps Whisper's permissions for as long as its designated requirement stays the same: build after build with
+# the identity sign-setup.sh makes, never with an ad-hoc signature (that changes every build). When it changes, clear
+# Whisper's old entries so macOS asks again cleanly instead of showing permissions that no longer apply.
+requirement() { codesign -d -r- "$1" 2>/dev/null | sed -n 's/^#* *designated => //p' || true; }
+BEFORE="$(requirement "$DEST/Whisper.app")"
 rm -rf "$DEST/Whisper.app"
 cp -R build/Whisper.app "$DEST/"
 
-# An ad-hoc signature changes on every build, so macOS's saved permissions for the old build
-# no longer match. Clear Whisper's own entries so macOS asks again cleanly.
-if [ "${WHISPER_SIGN_IDENTITY:--}" = "-" ]; then
+if [ "$BEFORE" != "$(requirement "$DEST/Whisper.app")" ]; then
+  echo "Signature changed: macOS will ask for Whisper's permissions again."
   tccutil reset Accessibility local.whisper.dictation >/dev/null 2>&1 || true
   tccutil reset Microphone local.whisper.dictation >/dev/null 2>&1 || true
+  tccutil reset ScreenCapture local.whisper.dictation >/dev/null 2>&1 || true
 fi
 
 open "$DEST/Whisper.app"

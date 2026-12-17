@@ -9,10 +9,17 @@ final class HotkeyMonitor {
     var onOtherKeyWhileFnHeld: (() -> Void)?
     /// Esc pressed. Return true to swallow the keystroke.
     var onEscape: (() -> Bool)?
+    /// fn and Control held together (in either order): Cursor instead of dictation. Ends when fn is released.
+    var onComboDown: (() -> Void)?
+    var onComboUp: (() -> Void)?
+    /// Whether fn + Control should go to `onComboDown` at all (Cursor turned on).
+    var comboEnabled: (() -> Bool)?
 
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var fnHeld = false
+    private var controlHeld = false
+    private var comboHeld = false
     private var releasePoll: Timer?
 
     var isRunning: Bool { tap != nil }
@@ -21,6 +28,9 @@ final class HotkeyMonitor {
     private static let globeKeyCode: Int64 = 179  // reported by some Globe keyboards
     private static let spaceKeyCode: Int64 = 49
     private static let escapeKeyCode: Int64 = 53
+    private static let controlKeyCodes: Set<Int64> = [59, 62] // kVK_Control, kVK_RightControl
+    /// Keystrokes Cursor itself types carry this mark; they must never look like the user's hotkeys.
+    static let syntheticMarker: Int64 = 0x5749_5350
 
     func start() -> Bool {
         if tap != nil { return true }
@@ -49,7 +59,20 @@ final class HotkeyMonitor {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
 
         case .flagsChanged:
+            if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticMarker { break }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
+            if Self.controlKeyCodes.contains(code) {
+                let down = event.flags.contains(.maskControl)
+                guard down != controlHeld else { break }
+                controlHeld = down
+                // Control joining a held fn turns dictation into Cursor.
+                if down, fnHeld, !comboHeld, comboEnabled?() == true {
+                    comboHeld = true
+                    let callback = onComboDown
+                    DispatchQueue.main.async { callback?() }
+                }
+                break
+            }
             guard code == Self.fnKeyCode || code == Self.globeKeyCode else { break }
             let down = event.flags.contains(.maskSecondaryFn)
             guard down != fnHeld else { break }
@@ -58,15 +81,22 @@ final class HotkeyMonitor {
                 // If the hardware modifier state shows fn as held, it's safe to poll it as a backup
                 // for a missed key-up (event taps go quiet while a password field has secure input).
                 if CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn) { startReleasePoll() }
-                let callback = onFnDown
-                DispatchQueue.main.async { callback?() }
+                controlHeld = event.flags.contains(.maskControl)
+                if controlHeld, comboEnabled?() == true {
+                    comboHeld = true
+                    let callback = onComboDown
+                    DispatchQueue.main.async { callback?() }
+                } else {
+                    let callback = onFnDown
+                    DispatchQueue.main.async { callback?() }
+                }
             } else {
                 stopReleasePoll()
-                let callback = onFnUp
-                DispatchQueue.main.async { callback?() }
+                fnReleased()
             }
 
         case .keyDown:
+            if event.getIntegerValueField(.eventSourceUserData) == Self.syntheticMarker { break }
             let code = event.getIntegerValueField(.keyboardEventKeycode)
             if code == Self.escapeKeyCode, onEscape?() == true { return nil }
             if fnHeld {
@@ -84,6 +114,18 @@ final class HotkeyMonitor {
         return Unmanaged.passUnretained(event)
     }
 
+    /// fn let go: ends Cursor's push-to-talk if fn + Control started it, else dictation's.
+    private func fnReleased() {
+        if comboHeld {
+            comboHeld = false
+            let callback = onComboUp
+            DispatchQueue.main.async { callback?() }
+        } else {
+            let callback = onFnUp
+            DispatchQueue.main.async { callback?() }
+        }
+    }
+
     private func startReleasePoll() {
         stopReleasePoll()
         releasePoll = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
@@ -91,7 +133,7 @@ final class HotkeyMonitor {
             if !CGEventSource.flagsState(.hidSystemState).contains(.maskSecondaryFn) {
                 self.fnHeld = false
                 self.stopReleasePoll()
-                self.onFnUp?()
+                self.fnReleased()
             }
         }
     }

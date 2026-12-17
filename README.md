@@ -13,13 +13,49 @@ Voice dictation for macOS. Hold **fn**, speak, let go, and what you said is type
 ## How it works
 
 1. **fn down**: a small pill with a live waveform appears, and speech recognition starts listening immediately.
-2. **While you talk**: each finished sentence is transcribed, and the cleanup model starts on it in the background. In long dictation, earlier parts are cleaned for good in chunks of about 60 words, so after two minutes of talking only the last sentence or two remain.
-3. **fn up**: the last bit is finished and the text is pasted with ⌘V, usually within a second (about 0.1 s for the transcript and 0.4–1 s for cleanup).
+2. **While you talk**: each finished sentence is transcribed, and the cleanup model starts on it in the background. When you pause, even before letting go, cleanup starts on what you've said so far. In long dictation, earlier parts are cleaned for good in chunks of about 60 words, so after two minutes of talking only the last sentence or two remain. Stopping to think doesn't split the text: everything you say until you let go of fn is one dictation, and a sentence you paused in the middle of comes out whole. (Each chunk is cleaned again together with the last sentence of the one before, so no seam shows.)
+3. **fn up**: the last bit is finished and the text is pasted with ⌘V. If you paused before letting go, it's usually ready at once (about 0.1 s for the final transcript); otherwise cleanup adds 0.3–0.6 s. Short phrases like "Okay." or "Go ahead." skip the cleanup model: speech recognition already writes them properly.
 
 Other controls:
 - **Hands-free**: double-tap fn, or press Space while holding fn. Press fn again to finish.
 - **Cancel**: press Esc.
 - **Spoken commands**: "new line", "new paragraph", "bullet point", "comma", "period", "question mark", "colon".
+
+## Cursor: fn + Control
+
+Hold **fn + Control**, ask something, let go, or tap them and type. Cursor, a second pointer, pops out next to yours, looks at your screen and answers by drawing: its pointer is the pen, and it narrates in a few words while the picture builds. Your own pointer is never moved or animated, and plain **fn** stays dictation, exactly as before.
+
+- **Draws the answer.** Diagrams, graphs and pictures instead of paragraphs: a turbofan in cross-section with its parts named and air streaming through it, a robot's belief sliding and reshaping on real axes, a system as boxes and arrows, a comparison as bars. Words on the board are labels, and each step's narration is one sentence of a dozen words or fewer. When a question is too vague to picture, it asks one short question instead.
+- **Draws complex things fast.** SVG paths for real outlines, mirroring for symmetric parts, repeats for blades, teeth and spokes, callouts that name parts, and flows that show what moves through a machine. The whole lesson arrives in one call, and each step starts drawing as soon as it has streamed in.
+- **The board stays.** A drawing stays up until you close it with its × or Esc; clicking elsewhere doesn't close it. Drag it anywhere (the dots in its header are a handle, but any spot works), or shrink it into a corner with its small-size button. Ask about it and Cursor builds on it, and the board grows to make room. Change the subject and it starts a new drawing. Replay redraws it from the start.
+- **Gets out of the way.** When Cursor marks or points at something on your screen, the board slides aside, shrinking if it has to, so it never hides what it's showing you, then comes back once the marks are gone. Cursor is told where its board and its marks are (screenshots can't see them), so it doesn't draw a box twice or on top of itself, and a follow-up replaces the old marks rather than piling new ones on.
+- **Play it, drag it, turn it.** Anything that moves gets a timeline along the bottom of the board: play it again, pause, or drag through it frame by frame. A "what if" gets knobs: gravity, a spring's k or a learning rate, as a slider you turn while the drawing follows.
+- **Every step on the board.** An algorithm is drawn as the trail of its steps, not boxes that name them: gradient descent's iterates zigzagging down the bowl, a Riemann sum's rectangles, a family of curves. Turn the learning rate and every step moves with it; push it too far and you watch it diverge out of the graph.
+- **Symbols set like a textbook.** Labels written in TeX (θ₁, x̂, K_t, fractions, matrices) are typeset in STIX Two. The board stays a picture: Cursor doesn't write formulas on it unless you ask for one, and it never writes on the board what it's already saying. Labels find a clear spot by themselves: past an axis's arrow, beside a line, around a dot, never across what's drawn.
+- **Step through it.** ‹ and › in the board's corner go back and forward a step; click the drawing and ← and → do the same. Any other key goes straight back to the app you're in.
+- **Quizzes you.** ? asks one question about the drawing, then opens the chat box for your answer. Cursor marks it ✓ or ✗ and draws the correction.
+- **Draws what you selected.** Select text in any app before asking, and "this" means that text. It goes along with your question; text in password fields is never read.
+- **Saves in one click.** ↓ saves the board as a picture in Pictures › Cursor Drawings, with no dialog. The dashboard's Cursor page lists saved drawings to show again (and step through or ask about), open, search by title or by what's written on them, or throw away. Export video writes one as an MP4 that draws itself step by step, with its narration as captions. Make a cheat sheet puts every drawing shown (all, or what you searched for) two to a row on printable pages, light even if you saved them in dark mode.
+- **Marks up your screen.** It can also circle a button, draw an arrow or highlight a menu right on what you're looking at.
+- **Shows the way.** Stuck in Premiere Pro? Cursor flies to the control you need and waits until you click it, then guides the next step.
+- **Does it for you.** It clicks, types, drags, scrolls and uses shortcuts with Claude's computer tools. Buttons and menus are pressed through Accessibility, so your pointer doesn't move. Apps open by name, links and files open directly, scriptable apps (Spotify, Music, Finder) are driven by AppleScript, and Calendar and Reminders go through EventKit.
+- **Talks, or doesn't.** Turn voice off and Cursor shows captions instead.
+- **Type instead.** A quick tap of fn + Control opens a chat box under the board. Return asks, Option-Return starts a new line, and Esc closes it. Your app stays in front while you type, so Cursor still sees what you were doing.
+
+It runs on your own key: Claude (`claude-opus-5-5`, with the computer toolset) or OpenAI. Instructions and earlier steps are cached, screenshots are scaled to what the model reads, and drawing calls answer the model immediately so it keeps writing while the picture is drawn. Cursor's pointer, board and chat box are hidden from screenshots and screen sharing. Set it up on the dashboard's **Cursor** page, which also has a free demo lesson.
+
+```bash
+W=/Applications/Whisper.app/Contents/MacOS/Whisper
+$W --cursor-demo                    # plays the drawing demo in the running app (no API call)
+$W --cursor-demo my-steps.json      # plays your own draw steps
+$W --cursor-ask "How does a jet engine work?"   # one typed question, end to end (never clicks or types), then quits
+$W --render-cursor /tmp/cursor-shots  # pictures of every pointer state, drawing and the chat box, light and dark
+$W --render-cursor-lesson my-steps.json /tmp/frames   # plays a lesson offline: frames through each step, and the saved picture
+$W --render-cursor-video my-steps.json /tmp/lesson.mp4   # writes a lesson as a video, as Export video does
+$W --cursor-chat-check              # opens the chat box and a drawing for a second, types into them, reports what happened
+```
+
+The agent was first called Wisp, and the old `--wisp-…` flags still work.
 
 ## Costs
 
@@ -27,7 +63,7 @@ Other controls:
 |---|---|---|
 | Speech to text | Apple's on-device recognizer (macOS 26) | Free, private, about 0.1 s after you let go |
 | | OpenAI `gpt-transcribe` (optional, streamed) | A fraction of a cent per minute; better with accents and jargon |
-| Cleanup | Automatic: OpenAI `gpt-6-luna` if you have an OpenAI key | About $0.0001 per dictation |
+| Cleanup | Automatic: OpenAI `gpt-6-luna` if you have an OpenAI key | About $0.0001 per dictation. Pieces of 25 words or fewer always use `gpt-6-luna`, the fastest, even if you choose a bigger OpenAI model |
 | | Groq free tier (`openai/gpt-oss-20b`) | Free within Groq's daily limits |
 | | Claude (`claude-opus-5-5`, `claude-haiku-5-5`) | Opus is the most accurate and the most expensive; fast mode is opt-in and costs twice as much |
 | | Apple Intelligence on this Mac | Free, but less reliable |
@@ -84,7 +120,7 @@ History and stats are stored only on this Mac in `~/Library/Application Support/
 ./install.sh        # builds, installs to /Applications, launches
 ```
 
-1. Allow **Microphone** and **Accessibility** when asked (Settings page).
+1. Allow **Microphone** and **Accessibility** when asked (Settings page). For Cursor, also allow **Screen Recording** (Cursor page).
 2. In System Settings ▸ Keyboard, set **"Press 🌐 key to"** to **Do Nothing**.
 3. Optional: add an OpenAI, Groq or Anthropic key on the **Speech & AI** page. Without any key, Whisper still works fully on your Mac.
 4. If another dictation app also uses fn, quit it or change its shortcut so both apps don't react.
@@ -116,7 +152,7 @@ WHISPER_SNAPSHOT_SCALE=4 WHISPER_SNAPSHOT_CLEAR=1 build/Whisper.app/Contents/Mac
 
 ## Rebuilding and permissions
 
-Builds are signed ad-hoc, so macOS treats every rebuild as a new app: you grant Microphone and Accessibility again, and macOS asks once whether Whisper may read its saved keys. To avoid that, create a self-signed code-signing certificate in Keychain Access (Certificate Assistant ▸ Create a Certificate ▸ type "Code Signing"), then build with `WHISPER_SIGN_IDENTITY="Your Cert Name" ./install.sh`.
+Run `./sign-setup.sh` once: it makes a self-signed code-signing certificate in a keychain of its own (under `~/Library/Application Support/Whisper/Signing`), and every build is signed with it, so macOS keeps Whisper's permissions and its access to your saved keys across rebuilds. Without it builds are signed ad-hoc, and macOS treats every rebuild as a new app: you grant Microphone, Accessibility and Screen Recording again, and macOS asks once whether Whisper may read its saved keys. `WHISPER_SIGN_IDENTITY="Your Cert Name" ./install.sh` signs with a certificate of your own instead.
 
 ## Files
 
@@ -133,5 +169,6 @@ Builds are signed ad-hoc, so macOS treats every rebuild as a new app: you grant 
 - `SystemIntegration.swift`: reading text near the cursor, pasting, permissions
 - `Overlay.swift`: the floating pill and waveform
 - `Hairline.swift`: the design system's colors, type styles and controls (buttons, underlined fields, switches, option dots, rules)
+- `Cursor/`: the on-screen agent. `CursorController` (fn + Control to answer), `CursorClaude` and `CursorOpenAI` (streamed model calls), `CursorBrain` (tools and instructions), `CursorStage` (plays words, drawings and actions in order), `CursorCanvas` (the drawing engine), `CursorMath` (formulas, knobs), `CursorTeX` (typeset symbols), `CursorOverlay` (pointer, board, captions), `CursorChat` (the chat box), `CursorLibrary` (saved drawings), `CursorHands` (mouse and keyboard), `CursorApps` (apps, scripts, calendar), `CursorScreen`, `CursorVoice`, `CursorPage`
 
 Groq as a free cleanup option was inspired by [FreeFlow](https://github.com/zachlatta/freeflow) (MIT). No FreeFlow code is included.

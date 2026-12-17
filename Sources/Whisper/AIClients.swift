@@ -122,6 +122,14 @@ enum OpenAI {
         return text
     }
 
+    /// The fastest cleanup model, used for short pieces whichever model is chosen.
+    static let fastModel = "gpt-6-luna"
+    static let shortTextWords = 25
+
+    static func modelForShortText(_ chosen: String) -> String {
+        chosen.hasPrefix("gpt-6") ? fastModel : chosen // a model from another family was chosen on purpose: keep it
+    }
+
     /// Text cleanup through the Responses API.
     static func complete(system: String, user: String, apiKey: String, model: String) async throws -> String {
         var body: [String: Any] = [

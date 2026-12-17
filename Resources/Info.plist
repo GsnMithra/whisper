@@ -34,5 +34,13 @@
     <string>Whisper recognizes your speech on this Mac, so your voice doesn't have to leave your computer.</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>Whisper listens only while you hold the fn key (or in hands-free mode), so it can turn your speech into text.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Cursor looks at your screen when you ask it something with fn + Control, so it can see what you're asking about.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Cursor controls apps like Spotify and Music when you ask it to, so it can do things without clicking through them.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>Cursor reads your calendar and adds events when you ask it to.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>Cursor reads your reminders and adds new ones when you ask it to.</string>
 </dict>
 </plist>

@@ -131,6 +131,10 @@ enum CLI {
                 print(String(format: "    %5.1f s  segment: %@", Date().timeIntervalSince(started), segment))
                 liveCleaner?.add(segment: segment)
             }
+            transcriber.onPause = { [weak liveCleaner] soFar in
+                print(String(format: "    %5.1f s  pause, heard so far: %@", Date().timeIntervalSince(started), soFar))
+                liveCleaner?.speculate(soFar: soFar)
+            }
             transcriber.start()
             let chunk = Int(AudioRecorder.sampleRate) / 10
             var offset = 0
