@@ -46,6 +46,7 @@ final class RealtimeTranscriber: NSObject, URLSessionWebSocketDelegate, LiveTran
     private var emitted = 0
 
     var onSegment: ((String) -> Void)?
+    var onPause: ((String) -> Void)? // unused: OpenAI's stream already finishes a piece at each pause
 
     init(apiKey: String, model: String, languages: [String], prompt: String, keywords: [String]) {
         self.apiKey = apiKey

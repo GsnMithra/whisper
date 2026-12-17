@@ -4,12 +4,13 @@ import SwiftUI
 // MARK: - Window
 
 enum DashboardPage: String, CaseIterable, Identifiable {
-    case home, insights, dictionary, snippets, style, models, general
+    case home, cursor, insights, dictionary, snippets, style, models, general
 
     var id: String { rawValue }
     var title: String {
         switch self {
         case .home: return "Home"
+        case .cursor: return "Cursor"
         case .insights: return "Insights"
         case .dictionary: return "Dictionary"
         case .snippets: return "Snippets"
@@ -120,6 +121,7 @@ struct DashboardView: View {
     @ViewBuilder private var content: some View {
         switch router.page {
         case .home: HomePage()
+        case .cursor: CursorPage()
         case .insights: InsightsPage()
         case .dictionary: DictionaryPage()
         case .snippets: SnippetsPage()
@@ -196,7 +198,7 @@ private struct Sidebar: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach([DashboardPage.home, .insights, .dictionary, .snippets, .style]) { item in
+            ForEach([DashboardPage.home, .cursor, .insights, .dictionary, .snippets, .style]) { item in
                 SidebarItem(page: item, selected: page == item) { page = item }
             }
             Text("Setup").hairlineNav().foregroundStyle(Hairline.inkMuted)

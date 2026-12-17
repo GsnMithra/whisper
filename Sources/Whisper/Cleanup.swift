@@ -21,7 +21,9 @@ enum Cleanup {
         if provider == .off || provider == .auto {
             return Piece(text: capitalizeStart(Prompts.tidy(ruled), before: before), skipped: true)
         }
-        if config.instantMode, !Prompts.needsCleanup(ruled, before: before) {
+        // "Okay." or "Go ahead." comes out of speech recognition already written properly: no need to wait for a model.
+        if Prompts.isTiny(ruled, before: before, vocabulary: config.vocabulary)
+            || (config.instantMode && !Prompts.needsCleanup(ruled, before: before)) {
             return Piece(text: capitalizeStart(Prompts.tidy(ruled), before: before), skipped: true)
         }
 
@@ -36,8 +38,11 @@ enum Cleanup {
             let output: String
             switch provider {
             case .openai:
+                // Short pieces go to the fastest model: the more careful ones only pay off on long, messy dictation.
+                let model = TextStats.wordCount(ruled) <= OpenAI.shortTextWords
+                    ? OpenAI.modelForShortText(config.openAIModel) : config.openAIModel
                 output = try await OpenAI.complete(system: Prompts.cleanupSystem, user: user,
-                                                   apiKey: config.openAIKey, model: config.openAIModel)
+                                                   apiKey: config.openAIKey, model: model)
             case .groq:
                 output = try await Groq.complete(system: Prompts.cleanupSystem, user: user,
                                                  apiKey: config.groqKey, model: config.groqModel)
@@ -174,10 +179,32 @@ enum AppleIntelligence {
 /// - in long dictation, older segments are cleaned for good in chunks of about 60 words, so even after two
 ///   minutes of talking only the last few sentences are left when fn is released.
 /// The most recent segment always stays open, so a correction ("no, Thursday") can still reach it.
+/// A chunk can end where the user stopped to think, mid-sentence. So each piece is cleaned together with the
+/// last sentence of the piece before it, and that sentence is then taken from the later piece only: every
+/// seam falls inside one cleanup call, and a dictation reads as one text however long the pauses were.
 final class LiveCleaner {
     private struct Job {
         let raw: String
         let task: Task<Cleanup.Piece, Never>
+    }
+
+    /// Splits cleaned text into what's final and its last sentence, which goes on to be cleaned again with
+    /// the text that follows it (that sentence may continue there). A trailing list item goes on whole.
+    static func carryOver(_ text: String) -> (head: String, last: String) {
+        let text = text.trimmed
+        let lineStart = text.lastIndex(of: "\n").map { text.index(after: $0) } ?? text.startIndex
+        let line = text[lineStart...]
+        var cut = lineStart
+        if line.range(of: #"^(- |\d+\. )"#, options: .regularExpression) == nil {
+            // After the last sentence end that's followed by more text on this line.
+            let pattern = #"[.!?…]["”’)\]]*\s+(?=\S)"#
+            var search = line.startIndex..<line.endIndex
+            while let match = line.range(of: pattern, options: .regularExpression, range: search) {
+                cut = match.upperBound
+                search = match.upperBound..<line.endIndex
+            }
+        }
+        return (String(text[..<cut]).trimmed, String(text[cut...]).trimmed)
     }
 
     private let config: PipelineConfig
@@ -187,7 +214,10 @@ final class LiveCleaner {
     private var frozen = 0          // segments[0..<frozen] belong to finished chunks
     private var chunks: [Job] = []
     private var speculation: Job?
+    private var hasContext = false
+    private var finishing = false   // fn was released: work in flight is being waited on and must not restart
     private static let chunkWords = 60
+    private static let speculateWords = 40
 
     init(config: PipelineConfig, context: DictationContext) {
         self.config = config
@@ -196,8 +226,18 @@ final class LiveCleaner {
 
     var isUseful: Bool { config.provider != .off && config.provider != .auto }
 
+    /// The app and the text around the cursor, read just after fn went down. Cleanup that already started
+    /// without them starts again, so it can still fit the text to the cursor.
     func updateContext(_ context: DictationContext) {
-        lock.withLock { self.context = context }
+        lock.withLock {
+            self.context = context
+            guard !hasContext, !finishing else { return }
+            hasContext = true
+            if let stale = speculation {
+                stale.task.cancel()
+                speculation = start(stale.raw, beforeIndex: frozen)
+            }
+        }
     }
 
     func add(segment: String) {
@@ -213,16 +253,35 @@ final class LiveCleaner {
             frozen = segments.count - 1
         }
         let tail = TranscriptJoin.join(Array(segments[frozen...]))
-        if speculation?.raw != tail {
+        if speculation.map({ TranscriptJoin.words($0.raw) }) != TranscriptJoin.words(tail) {
             speculation?.task.cancel()
             speculation = start(tail, beforeIndex: frozen)
         }
+    }
+
+    /// The user paused: starts cleaning the best guess of what's been said so far (finished pieces plus the
+    /// one still being recognized). If fn is released now, the final transcript usually has the same words,
+    /// and this work is used.
+    /// Long dictations skip this: their finished pieces are already being cleaned, and every extra request
+    /// counts against rate limits (Groq's free tier allows only a few a minute).
+    func speculate(soFar: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        guard isUseful, TextStats.wordCount(soFar) <= Self.speculateWords else { return }
+        let full = TranscriptJoin.normalized(soFar)
+        let frozenRaw = TranscriptJoin.normalized(TranscriptJoin.join(Array(segments[0..<frozen])))
+        guard full.hasPrefix(frozenRaw) else { return }
+        let tail = TranscriptJoin.withoutStrayLetters(String(full.dropFirst(frozenRaw.count)))
+        guard !tail.isEmpty, speculation.map({ TranscriptJoin.words($0.raw) }) != TranscriptJoin.words(tail) else { return }
+        speculation?.task.cancel()
+        speculation = start(tail, beforeIndex: frozen)
     }
 
     /// Finishes cleanup once the whole transcript is known. Uses work already done whenever it still matches.
     func finish(fullRaw: String) async -> (text: String, error: String?, skipped: Bool, seconds: Double, chunks: Int) {
         let started = Date()
         let (jobs, tailJob): ([Job], Job) = lock.withLock {
+            finishing = true
             let full = TranscriptJoin.normalized(fullRaw)
             guard frozen > 0 else { return ([], reuseOrStart(full, beforeIndex: 0)) }
             let frozenRaw = TranscriptJoin.normalized(TranscriptJoin.join(Array(segments[0..<frozen])))
@@ -240,7 +299,11 @@ final class LiveCleaner {
         for job in jobs { pieces.append(await job.task.value) }
         pieces.append(await tailJob.task.value)
         let errors = pieces.compactMap(\.error).filter { $0 != "cancelled" }
-        return (Cleanup.join(pieces.map(\.text)), errors.first, pieces.allSatisfy(\.skipped),
+        // Each piece's last sentence was cleaned again at the start of the next piece: keep only that copy.
+        let texts = pieces.enumerated().map { index, piece in
+            index < pieces.count - 1 ? Self.carryOver(piece.text).head : piece.text
+        }
+        return (Cleanup.join(texts), errors.first, pieces.allSatisfy(\.skipped),
                 Date().timeIntervalSince(started), jobs.count + 1)
     }
 
@@ -253,23 +316,32 @@ final class LiveCleaner {
 
     // Called with `lock` held.
     private func reuseOrStart(_ raw: String, beforeIndex: Int) -> Job {
-        if let speculation, TranscriptJoin.normalized(speculation.raw) == TranscriptJoin.normalized(raw) {
+        // Same words is enough: punctuation and capitals in the transcript are rewritten by cleanup anyway.
+        if let speculation, TranscriptJoin.words(speculation.raw) == TranscriptJoin.words(raw) {
             return speculation
         }
         speculation?.task.cancel()
         return start(raw, beforeIndex: beforeIndex)
     }
 
-    // Called with `lock` held.
+    // Called with `lock` held. `beforeIndex` > 0 means this piece follows the last chunk in `chunks`.
     private func start(_ raw: String, beforeIndex: Int) -> Job {
         // What's in front of this stretch: the text at the cursor plus what was dictated before it.
         let earlier = TranscriptJoin.join(Array(segments[0..<min(beforeIndex, segments.count)]))
         let cursor = context.beforeText ?? ""
         let before = earlier.isEmpty ? context.beforeText : (cursor.isEmpty ? earlier : cursor + " " + earlier)
+        let previous = beforeIndex > 0 ? chunks.last?.task : nil
         let context = self.context
         let config = self.config
         let task = Task.detached(priority: .userInitiated) {
-            await Cleanup.clean(raw, before: before, context: context, config: config)
+            guard let previous else {
+                return await Cleanup.clean(raw, before: before, context: context, config: config)
+            }
+            // Clean this piece together with the previous piece's last sentence, which it may continue.
+            let (head, last) = LiveCleaner.carryOver(await previous.value.text)
+            let input = last.isEmpty ? raw : last + " " + raw
+            let cleanedBefore = head.isEmpty ? before : (cursor.isEmpty ? head : cursor + " " + head)
+            return await Cleanup.clean(input, before: cleanedBefore, context: context, config: config)
         }
         return Job(raw: raw, task: task)
     }

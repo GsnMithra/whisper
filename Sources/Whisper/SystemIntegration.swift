@@ -138,7 +138,7 @@ enum Paster {
 // MARK: - Permissions
 
 enum Permissions {
-    enum Pane { case accessibility, microphone, keyboard }
+    enum Pane { case accessibility, microphone, keyboard, screenRecording, automation }
 
     /// Screenshots only (`--render-dashboard` with WHISPER_SNAPSHOT_READY=1): show everything as allowed.
     static var showAsGranted = false
@@ -149,6 +149,9 @@ enum Permissions {
         let options = ["AXTrustedCheckOptionPrompt": true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
     }
+
+    /// Screen Recording, which Cursor needs to see the screen.
+    static var screenRecording: Bool { showAsGranted || CGPreflightScreenCaptureAccess() }
 
     static var microphone: AVAuthorizationStatus {
         showAsGranted ? .authorized : AVCaptureDevice.authorizationStatus(for: .audio)
@@ -174,6 +177,8 @@ enum Permissions {
         case .accessibility: address = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
         case .microphone: address = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
         case .keyboard: address = "x-apple.systempreferences:com.apple.Keyboard-Settings.extension"
+        case .screenRecording: address = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
+        case .automation: address = "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation"
         }
         if let url = URL(string: address) { NSWorkspace.shared.open(url) }
     }

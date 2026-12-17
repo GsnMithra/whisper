@@ -6,6 +6,9 @@ import Speech
 protocol LiveTranscriber: AnyObject {
     /// Called with each finished piece of transcript, in order, while audio is still coming in.
     var onSegment: ((String) -> Void)? { get set }
+    /// Called when the user pauses, with the best guess so far of everything said: the finished pieces plus
+    /// the piece still being recognized. The final transcript usually turns out the same.
+    var onPause: ((String) -> Void)? { get set }
     var segmentCount: Int { get }
     func start()
     /// Microphone samples, 24 kHz mono. Safe to call from the audio thread.
@@ -22,6 +25,21 @@ enum TranscriptJoin {
 
     static func normalized(_ text: String) -> String {
         text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    /// Just the words, in lowercase: two transcripts that differ only in punctuation or capitals match.
+    static func words(_ text: String) -> String {
+        text.lowercased().split(whereSeparator: { !($0.isLetter || $0.isNumber || $0 == "'" || $0 == "’") })
+            .joined(separator: " ")
+    }
+
+    /// The live guess sometimes has a stray letter ("by m tomorrow") that the final transcript drops. Cleanup
+    /// might turn it into something ("by 8 tomorrow"), so it's removed before cleaning a guess. If the final
+    /// transcript does have the letter ("plan B"), the words won't match and the guess's cleanup isn't used.
+    static func withoutStrayLetters(_ text: String) -> String {
+        normalized(text.replacingOccurrences(of: #"(?i)(?<![\w'’.])[b-hj-z](?![\w'’.])"#, with: "",
+                                             options: .regularExpression))
+            .replacingOccurrences(of: " ,", with: ",")
     }
 }
 
@@ -51,7 +69,7 @@ enum SpeechModels {
     static func warmUp() {
         Task.detached(priority: .utility) {
             let locale = await locale()
-            let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
+            let transcriber = SpeechTranscriber(locale: locale, preset: AppleSpeechTranscriber.preset)
             do {
                 try await ensureInstalled(transcriber, locale: locale)
                 if let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) {
@@ -74,7 +92,16 @@ final class AppleSpeechTranscriber: LiveTranscriber {
     }
 
     var onSegment: ((String) -> Void)?
+    var onPause: ((String) -> Void)?
     var segmentCount: Int { lock.withLock { segments.count } }
+
+    /// Progressive: also reports the piece still being spoken, which `onPause` needs.
+    static let preset: SpeechTranscriber.Preset = .progressiveTranscription
+    /// After a pause this long while fn is still held, once recognition has caught up with the end of the
+    /// speech, cleanup starts on what was heard so far. A short dictation is then usually written by the time
+    /// fn is released, as long ones already were. (Asking the recognizer to finalize early instead garbles
+    /// whatever is said after it, on macOS 26.)
+    private static let pause: TimeInterval = 0.3
 
     private let vocabulary: [String]
     private let lock = NSLock()
@@ -87,6 +114,13 @@ final class AppleSpeechTranscriber: LiveTranscriber {
     private var targetFormat: AVAudioFormat?
     private var pending: [[Float]] = []
     private var segments: [String] = []
+    private var inProgress = ""                // the piece still being recognized (volatile result)
+    private var activity = SpeechActivity()
+    private var audioSeconds: Double = 0       // audio received so far (the recognizer's timeline)
+    private var recognizedUntil: Double = 0    // how far into the audio recognition has got
+    private var pauseHandled = true            // no speech since the last onPause
+    private var pauseScheduled = false
+    private var pauseGeneration = 0
     private var ended = false
 
     private var setupTask: Task<(SpeechAnalyzer, Task<Void, Error>), Error>?
@@ -100,7 +134,7 @@ final class AppleSpeechTranscriber: LiveTranscriber {
         let vocabulary = self.vocabulary
         setupTask = Task { [weak self] in
             let locale = await SpeechModels.locale()
-            let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
+            let transcriber = SpeechTranscriber(locale: locale, preset: AppleSpeechTranscriber.preset)
             try await SpeechModels.ensureInstalled(transcriber, locale: locale)
             guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber]) else {
                 throw Failure(message: "The on-device speech model has no usable audio format")
@@ -112,8 +146,13 @@ final class AppleSpeechTranscriber: LiveTranscriber {
                 try? await analyzer.setContext(context)
             }
             let collector = Task { [weak self] in
-                for try await result in transcriber.results where result.isFinal {
-                    self?.received(String(result.text.characters))
+                for try await result in transcriber.results {
+                    let text = String(result.text.characters), end = result.range.end.seconds
+                    if result.isFinal {
+                        self?.received(text, through: end)
+                    } else {
+                        self?.receivedInProgress(text, through: end)
+                    }
                 }
             }
             guard let self else { throw CancellationError() }
@@ -132,6 +171,13 @@ final class AppleSpeechTranscriber: LiveTranscriber {
         } else {
             convertAndSend(samples)
         }
+        audioSeconds += Double(samples.count) / AudioRecorder.sampleRate
+        if activity.feed(samples) {
+            pauseHandled = false
+            pauseScheduled = false
+            pauseGeneration += 1 // still talking: forget any pause about to be reported
+        }
+        checkPause(guessChanged: false)
     }
 
     func finish(timeout: TimeInterval) async throws -> String {
@@ -170,11 +216,48 @@ final class AppleSpeechTranscriber: LiveTranscriber {
 
     // MARK: Private
 
-    private func received(_ text: String) {
+    private func received(_ text: String, through end: Double) {
         let piece = text.trimmed
-        guard !piece.isEmpty else { return }
-        lock.withLock { segments.append(piece) }
-        onSegment?(piece)
+        lock.withLock {
+            inProgress = ""
+            if !piece.isEmpty { segments.append(piece) }
+            if end.isFinite { recognizedUntil = max(recognizedUntil, end) }
+        }
+        if !piece.isEmpty { onSegment?(piece) }
+        lock.withLock { checkPause(guessChanged: true) }
+    }
+
+    private func receivedInProgress(_ text: String, through end: Double) {
+        lock.withLock {
+            inProgress = text.trimmed
+            if end.isFinite { recognizedUntil = max(recognizedUntil, end) }
+            checkPause(guessChanged: true)
+        }
+    }
+
+    /// Called with `lock` held. Reports a pause once the user has been quiet long enough and recognition has
+    /// caught up with the end of their speech. Recognition runs in blocks of about a second and reports each
+    /// block's words as a quick burst of updates, so it waits for the burst to settle first.
+    private func checkPause(guessChanged: Bool) {
+        guard !pauseHandled, !ended, activity.silentSeconds >= Self.pause,
+              recognizedUntil >= audioSeconds - activity.silentSeconds - 0.02,
+              guessChanged || !pauseScheduled else { return }
+        pauseScheduled = true
+        pauseGeneration += 1
+        let generation = pauseGeneration
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.08) { [weak self] in
+            self?.reportPause(generation)
+        }
+    }
+
+    private func reportPause(_ generation: Int) {
+        let (soFar, handler): (String, ((String) -> Void)?) = lock.withLock {
+            guard generation == pauseGeneration, !pauseHandled, !ended else { return ("", nil) }
+            pauseHandled = true
+            return (TranscriptJoin.join(segments + [inProgress]), onPause)
+        }
+        guard !soFar.isEmpty, let handler else { return }
+        handler(soFar)
     }
 
     private func setFormat(_ format: AVAudioFormat) {

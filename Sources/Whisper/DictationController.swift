@@ -21,6 +21,7 @@ final class DictationController {
     private var streamer: LiveTranscriber?
     private var cleaner: LiveCleaner?
     private var releaseTime = Date.distantPast
+    private var silenceAtRelease: TimeInterval = 0
 
     private static let maxRecordingSeconds: TimeInterval = 600
     private static let minimumHold: TimeInterval = 0.3
@@ -83,6 +84,13 @@ final class DictationController {
         if Date().timeIntervalSince(recordStart) < 1.5 { cancelRecording(signal: nil) }
     }
 
+    /// fn + Control: Cursor takes over. A dictation that just started with fn is dropped silently; a hands-free
+    /// one is finished and typed as usual first.
+    func abandonForCursor() {
+        guard state == .recording else { return }
+        if handsFree { finishRecording() } else { cancelRecording(signal: nil) }
+    }
+
     /// Returns true when Esc cancelled something (and should be swallowed).
     func escapePressed() -> Bool {
         switch state {
@@ -116,6 +124,7 @@ final class DictationController {
         let live = Pipeline.makeLiveTranscriber(config: config)
         let liveCleaner = LiveCleaner(config: config, context: DictationContext())
         live.onSegment = { [weak liveCleaner] segment in liveCleaner?.add(segment: segment) }
+        live.onPause = { [weak liveCleaner] soFar in liveCleaner?.speculate(soFar: soFar) }
         live.start()
         streamer = live
         cleaner = liveCleaner
@@ -177,9 +186,11 @@ final class DictationController {
         handsFree = false
         state = .processing
         overlay.show(.processing)
-        // Keep recording a moment longer so the last syllable isn't clipped.
+        // Keep recording a moment longer so the last syllable isn't clipped, unless the user already stopped talking.
         releaseTime = Date()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+        silenceAtRelease = recorder.trailingSilence
+        let tail = silenceAtRelease >= 0.25 ? 0 : 0.15
+        DispatchQueue.main.asyncAfter(deadline: .now() + tail) { [weak self] in
             guard let self, self.session == id else { return }
             let samples = self.recorder.stop()
             self.recorder.onChunk = nil
@@ -211,7 +222,7 @@ final class DictationController {
         guard seconds >= 0.3, AudioAnalysis.containsSpeech(samples) else {
             live?.cancel()
             cleaner?.cancel()
-            await MainActor.run { self.fail(id: id, message: "No speech detected") }
+            await MainActor.run { self.fail(id: id, .noSpeech) }
             return
         }
         do {
@@ -223,7 +234,7 @@ final class DictationController {
         } catch {
             Log.error("Dictation failed: \(error.localizedDescription)")
             let message = Self.friendly(error)
-            await MainActor.run { self.fail(id: id, message: message) }
+            await MainActor.run { self.fail(id: id, .word(message)) }
         }
     }
 
@@ -238,7 +249,8 @@ final class DictationController {
             return
         }
         let pasted = Paster.insert(result.text, autoPaste: settings.autoPaste, restoreClipboard: settings.restoreClipboard)
-        Log.info(String(format: "Text ready %.2fs after fn was released%@", Date().timeIntervalSince(releaseTime),
+        Log.info(String(format: "Text ready %.2fs after fn was released (speech ended %.2fs before)%@",
+                        Date().timeIntervalSince(releaseTime), silenceAtRelease,
                         result.skippedCleanup ? " (instant)" : ""))
         let entry = HistoryEntry(date: Date(), raw: result.raw, text: result.text, app: context.appName,
                                  bundleID: context.bundleID, category: context.category, seconds: seconds)
@@ -253,13 +265,13 @@ final class DictationController {
         }
     }
 
-    private func fail(id: Int, message: String) {
+    private func fail(id: Int, _ signal: PillSignal) {
         guard session == id, state == .processing else { return }
         processingTask = nil
         streamer = nil
         cleaner = nil
         state = .idle
-        overlay.flash(.error(.word(message)))
+        overlay.flash(.error(signal))
     }
 
     private func preflight() -> Bool {
